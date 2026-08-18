@@ -220,7 +220,7 @@ function onPlayerStrike(p,t){
   playShot(p,t,shot.actual,()=>{
     const ai=chooseStrike('a');
     if(!ai){ point('p'); return; }
-    playShot(ai.piece,ai.t,ai.actual,()=>{
+    playShot(ai.p,ai.t,ai.actual,()=>{
       if(canCoverCount('p',ai.actual)===0){ point('a'); return; }
       beginPlayerTurn();
     });
@@ -229,7 +229,7 @@ function onPlayerStrike(p,t){
 function aiServe(){
   const shot=chooseStrike('a');
   if(!shot){ point('p'); return; }
-  playShot(shot.piece,shot.t,shot.actual,()=>{
+  playShot(shot.p,shot.t,shot.actual,()=>{
     if(canCoverCount('p',shot.actual)===0){ point('a'); return; }
     beginPlayerTurn();
   });
@@ -334,27 +334,44 @@ function logLine(t,cls){
 
 cv.addEventListener('click',e=>{
   if(phase!=='turn') return;
-  const g=gridFromEvent(e);
-  if(!g) return;
-  const pc=pieces.find(p=>p.side==='p'&&p.x===g.x&&p.y===g.y);
-  if(pc){ sel=(sel===pc.id)?null:pc.id; refreshSel(); return; }
-  if(sel!=null){
-    const p=piece(sel);
-    const st=selShots.find(s=>s.t.x===g.x&&s.t.y===g.y);
-    if(st){ sel=null; selShots=[]; onPlayerStrike(p,st.t); }
-  }
-});
-function gridFromEvent(e){
   const r=cv.getBoundingClientRect();
   const px=e.clientX-r.left, py=e.clientY-r.top;
+  const g=gridFromPoint(px,py);
+  if(g){
+    const pc=pieces.find(p=>p.side==='p'&&p.x===g.x&&p.y===g.y);
+    if(pc){ sel=(sel===pc.id)?null:pc.id; refreshSel(); return; }
+    if(sel!=null){
+      const st=selShots.find(s=>s.t.x===g.x&&s.t.y===g.y);
+      if(st){ const p=piece(sel); sel=null; selShots=[]; onPlayerStrike(p,st.t); return; }
+    }
+  }
+  const pid=pieceHit(px,py);
+  if(pid!=null){ sel=(sel===pid)?null:pid; refreshSel(); return; }
+  if(sel!=null){ sel=null; selShots=[]; }
+});
+function gridFromPoint(px,py){
   const s=(py-CY)/CAMY;
   if(s<=0) return null;
   const z=F/s-DD;
   const gy=(z-ZO)/RZ;
   const gx=3.5+(px-CX)/s;
-  const col=Math.floor(gx), row=Math.floor(gy);
+  const col=Math.floor(gx+1e-6), row=Math.floor(gy+1e-6);
   if(col<0||col>7||row<0||row>15) return null;
   return {x:col,y:row};
+}
+function pieceHit(px,py){
+  let best=null, bd=1e9;
+  const hwm={P:1.0,N:1.5,B:1.6,R:1.5,Q:1.9,K:1.9};
+  for(const p of pieces){
+    if(p.side!=='p') continue;
+    const b=gProj(p.x,p.y), t=gProj(p.x,p.y,hwm[p.type]);
+    const u=Math.max(6,b.s*0.55);
+    if(px>=b.sx-u&&px<=b.sx+u&&py>=t.sy-5&&py<=b.sy+3){
+      const d=Math.abs(py-b.sy);
+      if(d<bd){ bd=d; best=p.id; }
+    }
+  }
+  return best;
 }
 function refreshSel(){
   selShots=[];
