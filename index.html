@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Большой теннис: Шахматная контратака</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#070a1c; color:#e8ecff; font-family:'Segoe UI',Arial,sans-serif; min-height:100vh; display:flex; justify-content:center; align-items:center; }
+#wrap { display:flex; gap:20px; align-items:flex-start; padding:18px; flex-wrap:wrap; justify-content:center; }
+#boardWrap { position:relative; }
+canvas { display:block; border:2px solid #2a3f6b; border-radius:12px; box-shadow:0 0 50px rgba(0,150,255,0.25); cursor:pointer; }
+#panel { width:330px; background:linear-gradient(180deg,#101b3a,#0c1430); border:1px solid #2a3f6b; border-radius:12px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+#panel h1 { font-size:21px; letter-spacing:2px; color:#00ff88; text-shadow:0 0 18px rgba(0,255,136,0.55); text-align:center; }
+.sub { font-size:12px; color:#7f8fc0; text-align:center; margin-top:-6px; }
+h3 { font-size:13px; color:#00ffff; text-transform:uppercase; letter-spacing:1px; border-bottom:1px solid #22365f; padding-bottom:4px; margin-bottom:8px; }
+#scoreLine { display:flex; justify-content:space-between; font-size:15px; background:#0d1531; border:1px solid #22365f; border-radius:8px; padding:9px 12px; align-items:center; }
+#scoreLine .you { color:#00ff88; font-weight:bold; }
+#scoreLine .ai { color:#ffb84d; font-weight:bold; }
+#ptsLine { display:flex; justify-content:space-between; font-size:22px; background:#0d1531; border:1px solid #22365f; border-radius:8px; padding:10px 14px; }
+#ptsLine .you { color:#00ff88; font-weight:bold; }
+#ptsLine .ai { color:#ffb84d; font-weight:bold; }
+#status { font-size:14px; text-align:center; padding:10px; border-radius:8px; background:#0d1531; border:1px solid #22365f; min-height:42px; display:flex; align-items:center; justify-content:center; }
+#status.you { border-color:#00ff88; color:#00ff88; }
+#status.ai { border-color:#ffb84d; color:#ffb84d; }
+#log { max-height:150px; overflow-y:auto; font-size:12px; font-family:Consolas,monospace; background:#0d1531; border-radius:8px; padding:8px; border:1px solid #22365f; line-height:1.6; }
+#log .p { color:#00ff88; }
+#log .a { color:#ffb84d; }
+#log .s { color:#7fb3ff; }
+.btns { display:flex; gap:10px; }
+button { flex:1; padding:11px 10px; font-size:13px; font-weight:bold; border-radius:9px; cursor:pointer; letter-spacing:1px; text-transform:uppercase; color:#0a2a1a; background:linear-gradient(180deg,#36e895,#19b26a); border:1px solid #0d7a47; }
+button.alt { background:linear-gradient(180deg,#3a4a86,#26346a); color:#cfd8ff; border:1px solid #33447c; }
+#rules { display:none; font-size:12.5px; line-height:1.5; background:#0d1531; border:1px solid #22365f; border-radius:8px; padding:10px; color:#a8b6e8; }
+#rules b { color:#00ff88; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="boardWrap">
+    <canvas id="cv" width="880" height="620"></canvas>
+  </div>
+  <div id="panel">
+    <h1>БОЛЬШОЙ ТЕННИС</h1>
+    <div class="sub">шахматная контратака</div>
+    <h3>Геймы в сете</h3>
+    <div id="scoreLine"><span class="you">Игрок <b id="gP">0</b></span><span class="vs" style="color:#7f8fc0">—</span><span class="ai"><b id="gA">0</b> Бот</span></div>
+    <h3>Очки</h3>
+    <div id="ptsLine"><span class="you" id="ptP">0</span><span style="color:#7f8fc0">:</span><span class="ai" id="ptA">0</span></div>
+    <div id="status">Подача</div>
+    <h3>События</h3>
+    <div id="log"></div>
+    <div class="btns">
+      <button id="newGame">Новая игра</button>
+      <button id="rulesBtn" class="alt">Как играть</button>
+    </div>
+    <div id="rules">
+      <b>Фигуры</b> ходят как в шахматах (пешка — на 1 вперёд).<br>
+      Фигура <b>бьёт по мячу</b>, если из клетки, куда она встала, она «атакует» клетку мяча.<br>
+      Удар — мяч летит в <b>зеркальную</b> клетку на стороне соперника.<br>
+      Перешёл на половину соперника и ударил — <b>контратака</b>: мяч может отклониться на ±1 клетку, отбить сложнее.<br>
+      Кто не может достать мяч — <b>теряет очко</b>. Счёт теннисный: 15-30-40, сет до 6 геймов.
+    </div>
+  </div>
+</div>
+<script>
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+const W=cv.width, H=cv.height;
+const CX=440, CY=320, F=470, DD=8, CAMY=4.4, RZ=1.18, ZO=0.1;
+const PI2=Math.PI*2;
+const other=s=>s==='p'?'a':'p';
+const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+const sign=v=>v<0?-1:(v>0?1:0);
+
+function gProj(gx,gy,h){
+  h=h||0;
+  const z=gy*RZ+ZO;
+  const s=F/(z+DD);
+  return {sx:CX+(gx-3.5)*s, sy:CY+(CAMY-h)*s, s};
+}
+function inB(x,y){ return x>=0&&x<8&&y>=0&&y<16; }
+
+let pieces=[], ball={x:4,y:4};
+let scores={g:{p:0,a:0},pts:{p:0,a:0},tie:false,server:'p',over:false};
+let phase='boot', sel=null, selShots=[];
+let flying=null, dball={x:4,y:4,h:0}, trail=[];
+let bannerTxt='', bannerAt=0, rallyCount=0, lastStriker='p';
+let movesMsg='Подача';
+
+function initPieces(){
+  pieces=[];
+  const back='RNBQKBNR';
+  for(let i=0;i<8;i++){
+    pieces.push({id:i, side:'p', type:back[i], x:i, y:0});
+    pieces.push({id:16+i, side:'a', type:back[i], x:i, y:15});
+  }
+}
+function occupied(gx,gy){ return pieces.some(p=>p.x===gx&&p.y===gy); }
+function piece(id){ return pieces.find(p=>p.id===id); }
+
+function pieceTargets(p,b){
+  const res=[];
+  const add=(x,y)=>{ if(inB(x,y)&&!occupied(x,y)&&!(x===b.x&&y===b.y)) res.push({x,y}); };
+  if(p.type==='P'){
+    const ny=p.y+(p.side==='p'?1:-1);
+    if(inB(p.x,ny)&&!occupied(p.x,ny)&&!(p.x===b.x&&ny===b.y)) res.push({x:p.x,y:ny});
+    return res;
+  }
+  const slides=p.type==='R'?[[1,0],[-1,0],[0,1],[0,-1]]:(p.type==='B'?[[1,1],[-1,-1],[1,-1],[-1,1]]:(p.type==='Q'?[[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]:null));
+  if(slides){
+    for(const d of slides){
+      let x=p.x+d[0], y=p.y+d[1];
+      while(inB(x,y)){
+        if(x===b.x&&y===b.y) break;
+        if(occupied(x,y)) break;
+        res.push({x,y}); x+=d[0]; y+=d[1];
+      }
+    }
+    return res;
+  }
+  const jumps=(p.type==='N')?[[1,2],[2,1],[2,-1],[1,-2],[-1,-2],[-2,-1],[-2,1],[-1,2]]:[[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]];
+  for(const d of jumps) add(p.x+d[0],p.y+d[1]);
+  return res;
+}
+function pathClear(x1,y1,x2,y2){
+  const dx=sign(x2-x1), dy=sign(y2-y1);
+  let x=x1+dx, y=y1+dy;
+  while(x!==x2||y!==y2){
+    if(occupied(x,y)) return false;
+    x+=dx; y+=dy;
+  }
+  return true;
+}
+function attacks(p,t,b){
+  const lx=t.x,ly=t.y,bx=b.x,by=b.y;
+  if(p.type==='P'){
+    if(p.side==='p'? by===ly+1 : by===ly-1) return Math.abs(bx-lx)<=1;
+    return false;
+  }
+  if(p.type==='N'){
+    const ax=Math.abs(bx-lx), ay=Math.abs(by-ly);
+    return (ax===1&&ay===2)||(ax===2&&ay===1);
+  }
+  if(p.type==='K'){
+    return Math.abs(bx-lx)<=1&&Math.abs(by-ly)<=1&&!(bx===lx&&by===ly);
+  }
+  const ax=Math.abs(bx-lx), ay=Math.abs(by-ly);
+  const ok=(p.type==='R')? (ax===0||ay===0) : (p.type==='B')? (ax===ay) : (ax===0||ay===0||ax===ay);
+  return ok && pathClear(lx,ly,bx,by);
+}
+function canCoverCount(side,b){
+  let c=0;
+  for(const p of pieces){
+    if(p.side!==side) continue;
+    let ok=false;
+    for(const t of pieceTargets(p,b)){ if(attacks(p,t,b)){ ok=true; break; } }
+    if(ok) c++;
+  }
+  return c;
+}
+function legalStrikes(side,b){
+  const r=[];
+  for(const p of pieces){
+    if(p.side!==side) continue;
+    for(const t of pieceTargets(p,b)){
+      if(attacks(p,t,b)) r.push({p,t});
+    }
+  }
+  return r;
+}
+function computeShot(p,t,b){
+  const dx=sign(b.x-t.x), dy=sign(b.y-t.y);
+  const mx=dx===0?b.x:clamp(b.x+2*dx,0,7);
+  const my=15-b.y;
+  const opp=other(p.side);
+  const counter=p.side==='p'? t.y>=8 : t.y<=7;
+  let actual, covers;
+  if(counter){
+    const cands=[];
+    for(let a=-1;a<=1;a++)for(let c2=-1;c2<=1;c2++){
+      const cx=clamp(mx+a,0,7), cy=clamp(my+c2,0,7);
+      if((p.side==='p'? cy>=8 : cy<=7) && !occupied(cx,cy)) cands.push({x:cx,y:cy});
+    }
+    if(cands.length){
+      let best=null, bc=1e9;
+      for(const c of cands){ const cc=canCoverCount(opp,c); if(cc<bc){bc=cc;best=c;} }
+      actual=best; covers=bc;
+    } else { actual={x:mx,y:my}; covers=0; }
+  } else {
+    actual={x:mx,y:my};
+    covers=occupied(mx,my)?0:canCoverCount(opp,actual);
+  }
+  return {p,t,actual,counter,covers};
+}
+function chooseStrike(side){
+  let best=null, bs=-1e9;
+  for(const p of pieces){
+    if(p.side!==side) continue;
+    for(const t of pieceTargets(p,ball)){
+      if(!attacks(p,t,ball)) continue;
+      const o=computeShot(p,t,ball);
+      const sc=(o.covers===0?2000:0)+(o.counter?120:0)-o.covers*30-Math.abs(t.x-p.x)*2-Math.abs(t.y-p.y)*2+Math.random()*8;
+      if(sc>bs){bs=sc;best=o;}
+    }
+  }
+  return best;
+}
+function playShot(pc,t,bTarget,cb){
+  if(flying) return;
+  flying={start:performance.now(),dur:760,fromP:{x:pc.x,y:pc.y},toP:{x:t.x,y:t.y},fromB:{x:ball.x,y:ball.y},toB:{x:bTarget.x,y:bTarget.y},pc,id:pc.id,cb};
+  pc.x=t.x; pc.y=t.y;
+  ball={x:bTarget.x,y:bTarget.y};
+  dball={x:ball.x,y:ball.y,h:0};
+  trail=[];
+  phase='fly';
+  rallyCount++;
+  lastStriker=pc.side;
+}
+function onPlayerStrike(p,t){
+  const shot=computeShot(p,t,ball);
+  playShot(p,t,shot.actual,()=>{
+    const ai=chooseStrike('a');
+    if(!ai){ point('p'); return; }
+    playShot(ai.piece,ai.t,ai.actual,()=>{
+      if(canCoverCount('p',ai.actual)===0){ point('a'); return; }
+      beginPlayerTurn();
+    });
+  });
+}
+function aiServe(){
+  const shot=chooseStrike('a');
+  if(!shot){ point('p'); return; }
+  playShot(shot.piece,shot.t,shot.actual,()=>{
+    if(canCoverCount('p',shot.actual)===0){ point('a'); return; }
+    beginPlayerTurn();
+  });
+}
+function beginPlayerTurn(){
+  if(scores.over) return;
+  if(legalStrikes('p',ball).length===0){ point('a'); return; }
+  phase='turn';
+  msg('Твой ход: отбей мяч','you');
+}
+function placeServeBall(server){
+  const rows=server==='p'?[3,2,4,1,5,0,6,7]:[12,13,11,14,10,15,9,8];
+  const cols=[4,3,5,2,6,1,7,0];
+  let placed=null;
+  outer:
+  for(const ry of rows)for(const cx of cols){
+    if(occupied(cx,ry)) continue;
+    if(legalStrikes(server,{x:cx,y:ry}).length){ placed={x:cx,y:ry}; break outer; }
+  }
+  if(!placed){
+    const p=pieces.find(q=>q.side===server&&q.type==='P');
+    placed=p?{x:p.x,y:server==='p'?1:14}:{x:4,y:server==='p'?1:14};
+  }
+  ball=placed; dball={x:placed.x,y:placed.y,h:0}; trail=[];
+}
+function serveFlow(){
+  updateUI();
+  if(scores.over) return;
+  if(scores.server==='p'){
+    phase='turn';
+    msg('Подача — выбери фигуру','you');
+  } else {
+    phase='serving';
+    msg('Подаёт бот…','ai');
+    setTimeout(()=>{ if(!scores.over) aiServe(); },650);
+  }
+}
+function point(w){
+  const l=other(w);
+  scores.pts[w]++;
+  banner((w==='p'?'+15 — Игрок':'+15 — Бот')+' берёт очко');
+  logLine((w==='p'?'Очко: Игрок':'Очко: Бот'),w);
+  let setWon=false;
+  if(scores.tie){
+    if(scores.pts[w]>=7&&scores.pts[w]-scores.pts[l]>=2) setWon=true;
+  } else {
+    if(scores.pts[w]>=4&&scores.pts[w]-scores.pts[l]>=2) setWon=true;
+  }
+  if(setWon){
+    scores.g[w]++;
+    logLine('Гейм — '+(w==='p'?'Игрок':'Бот'),'s');
+    scores.pts={p:0,a:0};
+    if(scores.tie){
+      scores.over=true; scores.winner=w;
+      banner('МАТЧ ВЫИГРАЛ '+(w==='p'?'ИГРОК':'БОТ')+'!');
+      phase='over'; updateUI(); return;
+    }
+    scores.server=other(scores.server);
+    if(scores.g[w]>=6&&scores.g[w]-scores.g[l]>=2){
+      scores.over=true; scores.winner=w;
+      banner('МАТЧ ВЫИГРАЛ '+(w==='p'?'ИГРОК':'БОТ')+'!');
+      phase='over'; updateUI(); return;
+    }
+    if(scores.g.p===6&&scores.g.a===6){ scores.tie=true; logLine('Тай-брейк!','s'); }
+  }
+  updateUI();
+  phase='settle';
+  setTimeout(()=>{ if(phase==='settle'&&!scores.over){ placeServeBall(scores.server); serveFlow(); } },1650);
+}
+function ptLabel(n){ const m=['0','15','30','40']; return m[Math.min(3,n)]; }
+function updateUI(){
+  document.getElementById('gP').textContent=scores.g.p;
+  document.getElementById('gA').textContent=scores.g.a;
+  const a=scores.pts.p,b=scores.pts.a;
+  let t;
+  if(scores.over){ t=(scores.winner==='p'?'Игрок':'Бот')+' выиграл матч '+scores.g.p+':'+scores.g.a; }
+  else if(scores.tie) t=a+':'+b+' (тай-брейк)';
+  else if(a>=3&&b>=3){ if(a===b)t='40 : 40 — ДЕЮС'; else t=(a>b?'Преимущество: Игрок':'Преимущество: Бот'); }
+  else t=ptLabel(a)+' : '+ptLabel(b);
+  document.getElementById('ptP').textContent=t.split(' ')[0];
+  document.getElementById('ptA').textContent=t.includes('Преим')?'—':(t.split(' ')[0].includes(':')?t.split(' ')[0].split(':')[1]||'—':(a>=3&&b>=3?t.split(' ')[1]||'—':t.split(':')[1].trim()));
+  if(!t.includes(':')&&!t.includes('Преим')){
+    document.getElementById('ptP').textContent='40';
+    document.getElementById('ptA').textContent='40';
+  }
+  document.getElementById('status').innerHTML=t;
+  if(scores.over) document.getElementById('status').className='you';
+}
+function msg(t,cls){
+  const el=document.getElementById('status');
+  el.textContent=t; el.className=cls||'';
+  movesMsg=t;
+}
+function banner(t){ bannerTxt=t; bannerAt=performance.now(); }
+function logLine(t,cls){
+  const el=document.getElementById('log');
+  const d=document.createElement('div');
+  d.className=cls||'s'; d.textContent='› '+t;
+  el.prepend(d);
+  while(el.children.length>9) el.removeChild(el.lastChild);
+}
+
+cv.addEventListener('click',e=>{
+  if(phase!=='turn') return;
+  const g=gridFromEvent(e);
+  if(!g) return;
+  const pc=pieces.find(p=>p.side==='p'&&p.x===g.x&&p.y===g.y);
+  if(pc){ sel=(sel===pc.id)?null:pc.id; refreshSel(); return; }
+  if(sel!=null){
+    const p=piece(sel);
+    const st=selShots.find(s=>s.t.x===g.x&&s.t.y===g.y);
+    if(st){ sel=null; selShots=[]; onPlayerStrike(p,st.t); }
+  }
+});
+function gridFromEvent(e){
+  const r=cv.getBoundingClientRect();
+  const px=e.clientX-r.left, py=e.clientY-r.top;
+  const s=(py-CY)/CAMY;
+  if(s<=0) return null;
+  const z=F/s-DD;
+  const gy=(z-ZO)/RZ;
+  const gx=3.5+(px-CX)/s;
+  const col=Math.floor(gx), row=Math.floor(gy);
+  if(col<0||col>7||row<0||row>15) return null;
+  return {x:col,y:row};
+}
+function refreshSel(){
+  selShots=[];
+  if(sel==null) return;
+  const p=piece(sel);
+  for(const t of pieceTargets(p,ball)){
+    if(attacks(p,t,ball)) selShots.push({t,shot:computeShot(p,t,ball)});
+  }
+}
+
+const stars=[]; for(let i=0;i<90;i++) stars.push({x:Math.random()*W,y:Math.random()*(CY-60),r:Math.random()*1.4,t:Math.random()*7});
+const crowd=[];
+(function(){
+  const tiers=[{rx:505,ry:168,count:350},{rx:462,ry:136,count:310},{rx:414,ry:104,count:250}];
+  const pal=['#e74c3c','#f1c40f','#3498db','#2ecc71','#9b59b6','#e67e22','#ecf0f1','#1abc9c','#ff6b6b','#ffd93d'];
+  for(const tr of tiers){
+    for(let i=0;i<tr.count;i++){
+      const ang=(i/tr.count)*PI2;
+      const sx=CX+tr.rx*Math.cos(ang)+(Math.random()-0.5)*tr.rx*0.07;
+      const sy=CY-6+tr.ry*Math.sin(ang)+(Math.random()-0.5)*tr.ry*0.12;
+      crowd.push({sx,sy,r:1+Math.random()*1.7,c:pal[Math.random()*pal.length|0]});
+    }
+  }
+})();
+const frontCrowd=[];
+for(let row=0;row<2;row++){
+  for(let x=-10;x<W+10;x+=6){
+    const jitter=(Math.random()-0.5)*2.2;
+    frontCrowd.push({sx:x, sy:598+row*13+jitter, r:2.4+(row?2.2:3), c:row?'#1a2b45':'#23375c'});
+  }
+}
+
+function drawSky(){
+  const g=ctx.createLinearGradient(0,0,0,CY+80);
+  g.addColorStop(0,'#040616'); g.addColorStop(0.6,'#141a3c'); g.addColorStop(1,'#241a44');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='rgba(255,255,255,0.7)';
+  const t=performance.now()/1000;
+  for(const s of stars){
+    const a=0.35+0.5*Math.sin(t*s.t+s.x);
+    ctx.globalAlpha=a; ctx.fillRect(s.x,s.y,s.r,s.r);
+  }
+  ctx.globalAlpha=1;
+  const mg=ctx.createRadialGradient(CX,CY-40,60,CX,CY-40,560);
+  mg.addColorStop(0,'rgba(120,160,255,0.12)'); mg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=mg; ctx.fillRect(0,0,W,H);
+}
+function drawBowl(){
+  ctx.strokeStyle='rgba(30,45,85,0.95)'; ctx.lineWidth=2;
+  for(const tr of [{rx:505,ry:168},{rx:462,ry:136},{rx:414,ry:104}]){
+    ctx.beginPath(); ctx.ellipse(CX,CY-6,tr.rx,tr.ry,0,0,PI2); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.ellipse(CX,CY-6,540,205,0,0,PI2); ctx.strokeStyle='rgba(20,30,60,0.8)'; ctx.lineWidth=3; ctx.stroke();
+  for(const c of crowd){
+    ctx.fillStyle=c.c; ctx.fillRect(c.sx,c.sy,c.r,c.r*1.3);
+  }
+}
+function drawFloodlights(){
+  const posts=[[-4,-1],[11,-1],[-4,16.5],[11,16.5]];
+  for(const p of posts){
+    const g0=gProj(p[0],p[1]), g1=gProj(p[0],p[1],7.5);
+    ctx.strokeStyle='#31406e'; ctx.lineWidth=4; ctx.beginPath(); ctx.moveTo(g0.sx,g0.sy); ctx.lineTo(g1.sx,g1.sy); ctx.stroke();
+    ctx.fillStyle='#8fa8e8';
+    ctx.beginPath(); ctx.ellipse(g1.sx,g1.sy,5,3,0,0,PI2); ctx.fill();
+    const gg=ctx.createRadialGradient(g1.sx,g1.sy,1,g1.sx,g1.sy,26);
+    gg.addColorStop(0,'rgba(220,240,255,0.9)'); gg.addColorStop(1,'rgba(220,240,255,0)');
+    ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(g1.sx,g1.sy,26,0,PI2); ctx.fill();
+    const c0=gProj(0.6,7.5), c1=gProj(6.4,7.5);
+    ctx.fillStyle='rgba(255,255,220,0.05)';
+    ctx.beginPath(); ctx.moveTo(g1.sx,g1.sy); ctx.lineTo(c0.sx,c0.sy+30); ctx.lineTo(c1.sx,c1.sy+30); ctx.closePath(); ctx.fill();
+  }
+}
+function drawScoreboard(){
+  const gb=gProj(1.2,15.4,0), gt=gProj(5.8,15.4,2.3);
+  const y0=gt.sy, y1=gb.sy, x0=gt.sx-20, x1=gb.sx+20;
+  ctx.fillStyle='rgba(6,10,26,0.85)';
+  ctx.beginPath(); ctx.rect(x0,y0,x1-x0,y1-y0); ctx.fill();
+  ctx.strokeStyle='#2a3f6b'; ctx.lineWidth=2; ctx.stroke();
+  ctx.fillStyle='#00ff88'; ctx.font='bold 15px Consolas';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('ИГРОК '+scores.g.p+' : '+scores.g.a+' БОТ', (x0+x1)/2, (y0+y1)/2-8);
+  ctx.fillStyle='#7fb3ff'; ctx.font='bold 11px Consolas';
+  ctx.fillText(scores.tie?'ТАЙ-БРЕЙК':'СЕТ', (x0+x1)/2, (y0+y1)/2+10);
+}
+function courtPerimeter(){
+  const a=[], n=9;
+  for(let i=0;i<=n;i++) a.push([i*7/n,0]);
+  for(let i=1;i<n;i++) a.push([7,i*15/n]);
+  for(let i=n;i>=0;i--) a.push([i*7/n,15]);
+  for(let i=n-1;i>0;i--) a.push([0,i*15/n]);
+  return a;
+}
+function drawGridPath(pts){
+  ctx.beginPath();
+  for(let i=0;i<pts.length;i++){
+    const p=gProj(pts[i][0],pts[i][1]);
+    if(i===0) ctx.moveTo(p.sx,p.sy); else ctx.lineTo(p.sx,p.sy);
+  }
+  ctx.stroke();
+}
+function drawCourt(){
+  const far=gProj(3.5,15).sy, near=gProj(3.5,0).sy;
+  const g=ctx.createLinearGradient(0,far,0,near);
+  g.addColorStop(0,'#14603a'); g.addColorStop(1,'#2e8a55');
+  ctx.fillStyle=g;
+  ctx.beginPath();
+  const per=courtPerimeter();
+  for(let i=0;i<per.length;i++){
+    const p=gProj(per[i][0],per[i][1]);
+    if(i===0) ctx.moveTo(p.sx,p.sy); else ctx.lineTo(p.sx,p.sy);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.lineWidth=2;
+  drawGridPath([[0,0],[7,0],[7,15],[0,15],[0,0]]);
+  drawGridPath([[1,0],[1,15]]);
+  drawGridPath([[6,0],[6,15]]);
+  const sy1=3.6, sy2=11.4;
+  drawGridPath([[0,sy1],[7,sy1]]);
+  drawGridPath([[0,sy2],[7,sy2]]);
+  drawGridPath([[3.5,sy1],[3.5,sy2]]);
+  const ng=ctx.createLinearGradient(0,gProj(3.5,14).sy,0,gProj(3.5,0).sy);
+  ng.addColorStop(0,'#0d2c1b'); ng.addColorStop(1,'#0a2015');
+  ctx.fillStyle=ng;
+  const outer=[[0,0],[7,0],[7,15],[0,15]];
+  ctx.beginPath();
+  for(let i=0;i<outer.length;i++){ const p=gProj(outer[i][0],outer[i][1]); if(i===0)ctx.moveTo(p.sx,p.sy); else ctx.lineTo(p.sx,p.sy); }
+  ctx.closePath(); ctx.fill();
+}
+function drawNet(){
+  const ny=7.5, h=1.5;
+  const xs=[]; for(let i=0;i<=24;i++) xs.push(i*7/24);
+  ctx.fillStyle='rgba(220,235,255,0.15)';
+  ctx.beginPath();
+  for(let i=0;i<xs.length;i++){
+    const b=gProj(xs[i],ny), t=gProj(xs[i],ny,h);
+    if(i===0) ctx.moveTo(t.sx,t.sy); else ctx.lineTo(t.sx,t.sy);
+  }
+  for(let i=xs.length-1;i>=0;i--){
+    const b=gProj(xs[i],ny);
+    ctx.lineTo(b.sx,b.sy);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,0.35)'; ctx.lineWidth=1;
+  for(let i=0;i<xs.length;i++) drawGridPath([[xs[i],ny],[xs[i],ny+h-0.01]]);
+  drawGridPath([[0,ny,1.0],[7,ny,1.0]]);
+  ctx.strokeStyle='rgba(255,255,255,0.9)'; ctx.lineWidth=3;
+  drawGridPath([[0,ny,h],[7,ny,h]]);
+  for(const px of [0,7]){
+    const b=gProj(px,ny), t=gProj(px,ny,1.8);
+    ctx.strokeStyle='#b9c8ee'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(b.sx,b.sy); ctx.lineTo(t.sx,t.sy); ctx.stroke();
+  }
+}
+function rr(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+function drawPiece(gx,gy,type,side){
+  const pr=gProj(gx,gy), s=pr.s;
+  const hw={P:1.0,N:1.5,B:1.6,R:1.5,Q:1.9,K:1.9}[type];
+  const tp=gProj(gx,gy,hw);
+  const yb=pr.sy, h=yb-tp.sy;
+  if(yb<0) return;
+  const u=s*0.42;
+  const body=side==='p'?'#45f0a6':'#ffb04d';
+  const dark=side==='p'?'#0c7a4e':'#9c4a00';
+  ctx.fillStyle='rgba(0,0,0,0.42)';
+  ctx.beginPath(); ctx.ellipse(pr.sx,yb+2,u*1.1,s*0.1,0,0,PI2); ctx.fill();
+  ctx.save();
+  ctx.translate(pr.sx,yb); ctx.scale(u/22,h/28);
+  ctx.lineWidth=1.6; ctx.strokeStyle=dark; ctx.fillStyle=body; ctx.lineJoin='round';
+  if(type==='P'){
+    ctx.beginPath(); ctx.ellipse(0,2.2,18,4.6,0,0,PI2); ctx.fill(); ctx.stroke();
+    ctx.fillRect(-6.5,5,13,9.5);
+    ctx.beginPath(); ctx.ellipse(0,18.5,7,6,0,0,PI2); ctx.fill(); ctx.stroke();
+  } else if(type==='R'){
+    ctx.beginPath(); ctx.ellipse(0,2.2,18,4.6,0,0,PI2); ctx.fill(); ctx.stroke();
+    ctx.fillRect(-9.5,4.5,19,15);
+    ctx.fillRect(-12,19.5,24,3.5);
+    ctx.fillRect(-12,22,7,4.5); ctx.fillRect(-3.5,22,7,4.5); ctx.fillRect(5,22,7,4.5);
+    ctx.strokeRect(-12,19.5,24,3.5);
+  } else if(type==='N'){
+    ctx.beginPath(); ctx.ellipse(0,2.2,18,4.6,0,0,PI2); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-11,4); ctx.lineTo(-11,14); ctx.lineTo(-3,15);
+    ctx.quadraticCurveTo(1,26,10,24.5); ctx.lineTo(13,16.5); ctx.lineTo(3,15.5);
+    ctx.lineTo(9,6.5); ctx.lineTo(6,4);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle=dark; ctx.beginPath(); ctx.arc(1,16.5,1.6,0,PI2); ctx.fill();
+  } else if(type==='B'){
+    ctx.beginPath(); ctx.ellipse(0,2.2,18,4.6,0,0,PI2); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-9.5,4); ctx.lineTo(-8.5,14); ctx.quadraticCurveTo(0,27,8.5,14); ctx.lineTo(9.5,4);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0,17,4.6,4.2,0,0,PI2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle=dark; ctx.beginPath(); ctx.moveTo(0,13.5); ctx.lineTo(0,21.5); ctx.stroke();
+    ctx.strokeStyle=dark;
+  } else if(type==='Q'){
+    ctx.beginPath(); ctx.ellipse(0,2.2,19,4.6,0,0,PI2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-11,4); ctx.quadraticCurveTo(0,25,11,4); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillRect(-9,18.5,18,3.5);
+    ctx.beginPath(); ctx.moveTo(-9,19); ctx.lineTo(-9,11); ctx.lineTo(-3,19); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-3,19); ctx.lineTo(0,10.5); ctx.lineTo(3,19); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(3,19); ctx.lineTo(9,11); ctx.lineTo(9,19); ctx.closePath(); ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle=body; ctx.beginPath(); ctx.arc(-9,10,1.8,0,PI2); ctx.fill(); ctx.beginPath(); ctx.arc(0,9.5,1.8,0,PI2); ctx.fill(); ctx.beginPath(); ctx.arc(9,10,1.8,0,PI2); ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.ellipse(0,2.2,18,4.6,0,0,PI2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-9.5,4); ctx.quadraticCurveTo(0,23,9.5,4); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillRect(-1.6,14,3.2,12.5);
+    ctx.fillRect(-5.5,17.5,11,3);
+  }
+  ctx.fillStyle='rgba(255,255,255,0.28)';
+  ctx.beginPath(); ctx.ellipse(-5,9,4,3.4,-0.5,0,PI2); ctx.fill();
+  ctx.restore();
+}
+function pieceCanStrike(p){
+  for(const t of pieceTargets(p,ball)) if(attacks(p,t,ball)) return true;
+  return false;
+}
+function drawMarkers(){
+  const now=performance.now()/1000;
+  if(sel!=null){
+    for(const st of selShots){
+      const p=gProj(st.t.x,st.t.y), s=st.s;
+      const sh=st.shot;
+      if(sh.counter){
+        ctx.strokeStyle='rgba(255,120,80,0.5)'; ctx.lineWidth=1.5;
+        for(let a=-1;a<=1;a++)for(let c2=-1;c2<=1;c2++){
+          const cx=clamp(sh.actual.x+a,0,7), cy=clamp(sh.actual.y+c2,0,7);
+          if(st.p.side==='p'?cy>=8:cy<=7){
+            const q=gProj(cx,cy), q2=gProj(cx+1,cy+1);
+            ctx.strokeRect(q.sx,q.sy,q2.sx-q.sx,q2.sy-q.sy);
+          }
+        }
+      }
+      ctx.fillStyle='rgba(0,255,136,0.35)'; ctx.fillRect(p.sx-s*0.3,p.sy-s*0.3,s*0.6,s*0.6);
+      const a=gProj(sh.actual.x,sh.actual.y), a2=gProj(sh.actual.x+1,sh.actual.y+1);
+      ctx.strokeStyle='#00ff88'; ctx.lineWidth=2;
+      ctx.strokeRect(a.sx,a.sy,a2.sx-a.sx,a2.sy-a.sy);
+      ctx.fillStyle=sh.covers===0?'#ff5566':'#c8ffe0';
+      ctx.font='bold 11px Consolas'; ctx.textAlign='center';
+      ctx.fillText(sh.covers===0?'ГЕЙМ-БОЛ!':'цель',(a.sx+a2.sx)/2,(a.sy+a2.sy)/2);
+    }
+  }
+  const pulse=0.5+0.5*Math.sin(now*4);
+  if(phase==='turn'){
+    for(const p of pieces){
+      if(p.side!=='p') continue;
+      const ok=pieceCanStrike(p);
+      if(!ok) continue;
+      const pr=gProj(p.x,p.y,p.type==='P'?1.2:1.9);
+      ctx.strokeStyle='rgba(0,255,136,'+(0.4+0.5*pulse)+')';
+      ctx.lineWidth=1.5;
+      ctx.beginPath(); ctx.arc(pr.sx,pr.sy,pr.s*0.4,0,PI2); ctx.stroke();
+    }
+  }
+  if(sel!=null){
+    const p=piece(sel);
+    const pr=gProj(p.x,p.y,p.type==='P'?1.2:2);
+    ctx.strokeStyle='#ffffff'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(pr.sx,pr.sy,pr.s*0.46,0,PI2); ctx.stroke();
+  }
+}
+function drawBall(){
+  if(flying){
+    const f=flying, t=(performance.now()-f.start)/f.dur;
+    const k=clamp(t,0,1);
+    const bx=f.fromB.x+(f.toB.x-f.fromB.x)*k;
+    const by=f.fromB.y+(f.toB.y-f.fromB.y)*k;
+    const arc=Math.sin(Math.PI*k)*4.5;
+    dball={x:bx,y:by,h:arc};
+    trail.push({x:bx,y:by,h:arc});
+    if(trail.length>16) trail.shift();
+  }
+  const pr=gProj(dball.x,dball.y,dball.h);
+  const r=clamp(pr.s*0.13,2.6,8);
+  for(let i=0;i<trail.length;i++){
+    const tr=trail[i];
+    const tp=gProj(tr.x,tr.y,tr.h);
+    ctx.fillStyle='rgba(255,255,180,'+(i/trail.length*0.25)+')';
+    ctx.beginPath(); ctx.arc(tp.sx,tp.sy,r*(0.5+i/trail.length*0.5),0,PI2); ctx.fill();
+  }
+  const sg=ctx.createRadialGradient(pr.sx-r*0.35,pr.sy-r*0.35,r*0.2,pr.sx,pr.sy,r);
+  sg.addColorStop(0,'#ffffff'); sg.addColorStop(1,'#ffd75e');
+  ctx.fillStyle=sg;
+  ctx.beginPath(); ctx.arc(pr.sx,pr.sy,r,0,PI2); ctx.fill();
+  ctx.strokeStyle='rgba(140,110,20,0.8)'; ctx.lineWidth=1; ctx.stroke();
+  const g0=gProj(dball.x,dball.y,0);
+  ctx.fillStyle='rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(g0.sx,g0.sy+1.5,r*0.9,r*0.4,0,0,PI2); ctx.fill();
+}
+function drawPieces(){
+  for(const p of pieces){
+    if(flying&&flying.id===p.id){
+      const f=flying, t=clamp((performance.now()-f.start)/f.dur,0,1);
+      const x=f.fromP.x+(f.toP.x-f.fromP.x)*t;
+      const y=f.fromP.y+(f.toP.y-f.fromP.y)*t;
+      drawPiece(x,y,p.type,p.side);
+    } else {
+      drawPiece(p.x,p.y,p.type,p.side);
+    }
+  }
+}
+function drawBanner(){
+  const age=performance.now()-bannerAt;
+  if(age>1700) return;
+  const a=age<150?age/150:(age>1500?Math.max(0,1-(age-1500)/200):1);
+  ctx.save();
+  ctx.globalAlpha=a*0.92;
+  ctx.fillStyle='rgba(5,8,22,0.85)';
+  ctx.fillRect(0,40,W,56);
+  ctx.fillStyle='#ffffff';
+  ctx.font='bold 26px "Segoe UI",Arial';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(bannerTxt,CX,68);
+  ctx.restore();
+}
+function drawFrontCrowd(){
+  for(const c of frontCrowd){
+    ctx.fillStyle=c.c;
+    ctx.beginPath(); ctx.arc(c.sx,c.sy,c.r,0,PI2); ctx.fill();
+  }
+}
+function drawVignette(){
+  const g=ctx.createRadialGradient(CX,CY,200,CX,CY,600);
+  g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(1,'rgba(0,0,0,0.5)');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+}
+function frame(){
+  drawSky();
+  drawBowl();
+  drawFloodlights();
+  drawScoreboard();
+  drawCourt();
+  drawNet();
+  drawMarkers();
+  drawBall();
+  drawPieces();
+  drawFrontCrowd();
+  drawBanner();
+  drawVignette();
+  if(flying&&performance.now()-flying.start>=flying.dur){
+    const cb=flying.cb;
+    flying=null;
+    if(rallyCount>26){ point(lastStriker); }
+    else cb&&cb();
+  }
+  requestAnimationFrame(frame);
+}
+function reset(){
+  initPieces();
+  scores={g:{p:0,a:0},pts:{p:0,a:0},tie:false,server:'p',over:false};
+  sel=null; selShots=[]; flying=null; rallyCount=0; trail=[];
+  bannerTxt=''; bannerAt=0;
+  document.getElementById('log').innerHTML='';
+  logLine('Новый матч. Подаёт Игрок','s');
+  placeServeBall('p');
+  serveFlow();
+}
+document.getElementById('newGame').addEventListener('click',reset);
+const rulesBtn=document.getElementById('rulesBtn');
+rulesBtn.addEventListener('click',()=>{
+  const r=document.getElementById('rules');
+  r.style.display=r.style.display==='block'?'none':'block';
+});
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
